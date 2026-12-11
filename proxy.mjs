@@ -64,7 +64,7 @@ function loadConfig() {
 
 const CFG = loadConfig();
 
-// ── 设备指纹（形态与哈希逐字对齐官方 CLI；1.53.1 对齐，1.54.0 复核未变） ──
+// ── 设备指纹（形态与哈希逐字对齐官方 CLI；1.96.1 复核未变） ──
 // CPU 型号与核数对应表（仅 Windows x64）。
 // ⚠️ 上网的 components.cpuCount 必须是 **threads** 而不是 cores ——
 // CLI 的 gatherRawSignals 取的是 `os.cpus().length`，即**逻辑处理器数**。
@@ -207,11 +207,21 @@ function generateFingerprint(apiKey) {
   };
 }
 
-// 本代理**实际实现**的 wire 协议版本（对齐 command-code@1.53.1 源码）。
+// 本代理**实际实现**的 wire 协议版本（对齐 command-code@1.96.1 源码）。
 // 真机发的永远是「形状 + 版本号」自洽的组合；如果版本号跟着 npm 走而形状没变，
 // 就变成「自称最新版、却说旧方言」—— 这比版本号过期更容易被行为分析挑出来。
 // 因此这里报的是协议版本，npm 上更新了只告警、不自动改。
-const CC_PROTOCOL_VERSION = '1.53.1';
+// 1.53.1 → 1.96.1 复核（dist/cli.mjs 未混淆，函数名保留）：
+//   · 路由：/alpha/* 全部改名为 /v1/*（generate/fingerprint/lifecycle），已跟随；
+//     上游对两组前缀返回一致的校验/鉴权错误，属别名共存，切换无行为风险。
+//   · 信封新增 subagent 键：主 agent 路径为 undefined、被 JSON 省略，本代理整键
+//     省略与之等价（详见 forwardToCC 处注释）；promptCache 键两版本都在，主
+//     agent 同样不下发，行为不变。
+//   · 指纹（盐/哈希/thumbmark/组件/收集器版本）、核心鉴权头、toWire* /
+//     toWirePermissionMode / 信封其余键序均未变；CLI 新增的条件头
+//     （x-cli-surface）与移除的条件头（deepseekInternal）只在对应开关开启时
+//     发送，本代理路径两版都不发，无需改动。
+const CC_PROTOCOL_VERSION = '1.96.1';
 let CC_VERSION = CC_PROTOCOL_VERSION;
 const CC_VERSION_REFRESH_MS = 24 * 60 * 60 * 1000; // 24h — 检查一次是否发生漂移
 
@@ -461,7 +471,7 @@ async function ensureInitialized(apiKey, signal) {
     const fingerprint = state.fingerprint || {};
 
     await Promise.all([
-      upstreamFetch(`${CFG.apiBase}/alpha/fingerprint/record`, {
+      upstreamFetch(`${CFG.apiBase}/v1/fingerprint/record`, {
         method: 'POST', headers, signal,
         body: JSON.stringify(fingerprint),
       }).then(r => {
@@ -471,7 +481,7 @@ async function ensureInitialized(apiKey, signal) {
         if (e.name !== 'AbortError') log('warn', 'Fingerprint record error', { error: e.message });
       }),
 
-      upstreamFetch(`${CFG.apiBase}/alpha/lifecycle-events`, {
+      upstreamFetch(`${CFG.apiBase}/v1/lifecycle-events`, {
         method: 'POST', headers, signal,
         body: JSON.stringify({
           eventType: 'cli_session_exists',
@@ -625,7 +635,7 @@ function getDateStr() {
  */
 
 /**
- * /alpha/generate 的 9 键信封（threadId 由 forwardToCC 重排时插入）。
+ * /v1/generate 的 9 键信封（threadId 由 forwardToCC 重排时插入）。
  * @typedef {Object} CcRequestBody
  * @property {{ workingDir: string, date: string, environment: string, structure: string[],
  *   isGitRepo: boolean, currentBranch: string, mainBranch: string, gitStatus: string,
@@ -737,13 +747,15 @@ function buildCcRequest(openaiReq) {
       return { role: 'assistant', content: parts };
     }
     if (msg.role === 'tool') {
-      // toolName 与上面 tool-call 里的一致（同一张 map），不重命名
+      // toolName 与上面 tool-call 里的一致（同一张 map），不重命名。
+      // 历史里找不到对应 tool-call 且客户端也没给 name 时，CLI 的
+      // toWireMessages 用 'unknown' 兜底——空串上游校验虽不拒，但形状对齐取 'unknown'。
       return {
         role: 'tool',
         content: [{
           type: 'tool-result',
           toolCallId: msg.tool_call_id,
-          toolName: toolNameMap[msg.tool_call_id] || msg.name || '',
+          toolName: toolNameMap[msg.tool_call_id] || msg.name || 'unknown',
           output: { type: 'text', value: toWireToolOutputValue(msg.content) },
         }],
       };
@@ -1339,7 +1351,7 @@ function getApiKey(headers) {
 }
 
 // ── 上游 HTTP(S) 代理（issue #18）────────────────────
-// 仅作用于发往 CC 上游的请求（/alpha/generate、/provider/v1/models）。
+// 仅作用于发往 CC 上游的请求（/v1/generate、/provider/v1/models）。
 // 本地监听、/health 与 npm registry 版本检查都不经过代理。
 //
 // 零依赖实现：自己建立 CONNECT 隧道，再用 node:https 复用同一个 socket，
@@ -1484,11 +1496,15 @@ function upstreamFetch(urlStr, options) {
 // ── 流式转发 ────────────────────────────────────────
 
 async function forwardToCC(body, apiKey, incomingHeaders = {}, signal, promptCacheKey) {
-  const url = `${CFG.apiBase}/alpha/generate`;
+  const url = `${CFG.apiBase}/v1/generate`;
   const traceparent = generateTraceparent();
   const sessionId = getSessionId(incomingHeaders, apiKey, promptCacheKey, body);
   // CLI 的 toWireThreadId：只有合法 UUID 才放进信封，否则整个键省略。
   // 同时按 CLI 的键顺序重排：config, memory, taste, skills, permissionMode, threadId, mode, params
+  // 1.96.1 起 CLI 信封在 promptCache 与 params 之间多了 subagent 键：主 agent 路径
+  // 只在子 agent 运行时以条件展开写入 {toolCallId, agentType}，主路径该值为
+  // undefined 并被 JSON.stringify 省略。本代理只处理外部顶层请求（没有子 agent
+  // 概念），整键省略与 CLI 主 agent 的 wire 形态等价，下方的键序名单无需加它。
   if (isWireUuid(sessionId)) {
     const ordered = {};
     for (const k of ['config', 'memory', 'taste', 'skills', 'permissionMode']) ordered[k] = body[k];

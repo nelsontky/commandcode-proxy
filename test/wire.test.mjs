@@ -1,4 +1,4 @@
-// wire 协议契约：断言发往 CC 上游 /alpha/generate 的请求体形状。
+// wire 协议契约：断言发往 CC 上游 /v1/generate 的请求体形状。
 // 这类断言是挡住「静默丢消息 / 静默改语义」回归的关键 —— 只看 HTTP 状态码看不出来。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ async function wireMessages(proxy, mock, path, body, headers = AUTH) {
   const r = await proxy.post(path, body, headers);
   await r.text();
   const g = mock.lastGenerate();
-  assert.ok(g, '应至少产生一条 /alpha/generate（实际: ' + mock.seen.map(s => s.url).join(',') + '）');
+  assert.ok(g, '应至少产生一条 /v1/generate（实际: ' + mock.seen.map(s => s.url).join(',') + '）');
   return { status: r.status, params: g.body.params, config: g.body.config, headers: g.headers };
 }
 
@@ -220,6 +220,21 @@ test('tool-result 的 toolName 与 tool-call 一致（CLI 用同一张 map）', 
     assert.equal(res.toolName, call.toolName,
       '调用名与结果名对不上会被上游判为无效的工具结果');
     assert.equal(res.toolName, 'tool_search');
+  } finally { await s.close(); }
+});
+
+test('孤立的 tool-result（历史里没有对应 tool-call 且客户端没给 name）toolName 兜底为 unknown', async () => {
+  const s = await setup();
+  try {
+    const { params } = await wireMessages(s.proxy, s.mock, '/v1/chat/completions', {
+      model: 'm', stream: true, messages: [
+        { role: 'user', content: 'q' },
+        { role: 'tool', tool_call_id: 'missing-call', content: 'r' },
+      ],
+    });
+    const res = params.messages.find(m => m.role === 'tool').content[0];
+    assert.equal(res.toolName, 'unknown',
+      '对齐 CLI toWireMessages 的 map 未命中兜底（o.get(id) ?? "unknown"），不得下发空串');
   } finally { await s.close(); }
 });
 
