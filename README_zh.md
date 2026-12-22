@@ -4,7 +4,7 @@
 
 将 Command Code API 转换为 OpenAI / Anthropic 兼容接口的反代代理。单文件，零外部依赖。
 
-逐条对齐官方 npm 包源码（`command-code@1.96.2`；`dist/cli.mjs` 只是压缩、**没有混淆**）。CLI 版本号在启动时从 npm registry 拉取，并每 24 小时自动刷新（兜底 `1.96.2`；可用 `CC_VERSION` 固定、`CC_VERSION_REFRESH_MS` 调间隔、`CC_VERSION_URL` 换源，见[环境变量](#环境变量)）。
+逐条对齐官方 npm 包源码（`command-code@1.100.1`；`dist/cli.mjs` 只是压缩、**没有混淆**）。CLI 版本号在启动时从 npm registry 拉取，并每 24 小时自动刷新（兜底 `1.100.1`；可用 `CC_VERSION` 固定、`CC_VERSION_REFRESH_MS` 调间隔、`CC_VERSION_URL` 换源，见[环境变量](#环境变量)）。
 
 **完整功能**：OpenAI Chat Completions / **Responses API（`/v1/responses`）** + Anthropic Messages API | 流式/非流式输出 | 工具调用 (tool_use) | 多模态图片输入 | 推理强度 (reasoning_effort) | 动态模型列表 | 缓存命中指标 | 设备指纹伪装（per-key 绑定、自动刷新）| `x-api-key` 鉴权（Anthropic SDK）| 客户端断连检测（上游中止）| 零输出防护（非流式 429 / 流式 response.failed）| 连续超时 → 429 自动重试 | 隐私保护日志 | Anthropic 服务端搜索（`web_search_20250305` → Command Code 自带的 `/v1/web-search`，可选开启）
 
@@ -520,14 +520,14 @@ Anthropic SDK 通过 `x-api-key` 头鉴权——代理已原生支持（无需 `
 | **设备指纹** | 每个 Key 首次请求前发送 `POST /v1/fingerprint/record`；信号值（Windows MachineGuid 形状、真实形状的 MAC、`DESKTOP-xxxxxx` 主机名）由 API key **确定性派生**，并按 CLI 的算法哈希 —— 同一个 key 永远报告同一台设备：重启、内存回收、多实例都一致（用 `CC_FINGERPRINT_SALT` 成批换身份）|
 | **生命周期声明** | Key 初始化时与指纹并行发送 `POST /v1/lifecycle-events`（`cli_session_exists`，metadata `{sessionId, cliVersion, mode, os}`），与生成请求共用 `User-Agent: cli` |
 | **Session ID** | 客户端带了 session 类 header 时直接用（`x-session-id` / `x-claude-code-session-id` / `session_id` / `prompt_cache_key`）；否则**按请求内容确定性派生** —— `sha1(apiKey + model + system + 首个非 user 消息之前的连续 user 文本)` 格式化成 UUID。|
-| **版本号** | `x-command-code-version` 与 lifecycle 的 `cliVersion` 跟随 npm 上 `command-code` 的最新版本：启动拉取 + 每 24 小时刷新；拉取失败或返回非法版本时保留当前值。协议基线与兜底 `1.96.2` |
+| **版本号** | `x-command-code-version` 与 lifecycle 的 `cliVersion` 跟随 npm 上 `command-code` 的最新版本：启动拉取 + 每 24 小时刷新；拉取失败或返回非法版本时保留当前值。协议基线与兜底 `1.100.1` |
 | **CLI 信封格式** | 9 键：`config / memory / taste / skills / permissionMode / threadId / mode / promptCache / params` |
 | **OpenTelemetry** | `traceparent` (W3C Trace Context) |
 | **环境标识** | `x-cli-environment: production`、`x-taste-learning: "false"`、`User-Agent: cli` |
 | **Project Slug** | `x-project-slug` = `slugify(DEVICE_PROFILE.projectDir)`，与 `config.workingDir` 同源（默认 `C:\Users\dev\projects\app`，用 `CC_DEVICE_PROJECT_DIR` 改）|
 | **设备档案单一真源** | 指纹 / `config.environment` / `config.workingDir` / `x-project-slug` / lifecycle 的 `os` 共用同一份 `DEVICE_PROFILE`（`win32` / `x64`）—— 既不会自相矛盾（"指纹说 win32、环境说 linux"），也不把宿主真实平台、Node 版本、cwd 交给上游 |
 | **思考强度** | `reasoning_effort` 透传 (low/medium/high/max) |
-| **API Key 格式验证** | 对 `Authorization: Bearer` 或 `x-api-key` 用正则 `user_[a-zA-Z0-9_-]+` 提取，自动清理多余路径/前缀，`sk-xxx` 等非 `user_` 格式拒 |
+| **API Key 格式验证** | 对 `Authorization: Bearer` 或 `x-api-key` 用正则 `user_[a-zA-Z0-9_-]+` 提取，自动清理多余路径/前缀，`sk-xxx` 等非 `user_` 格式拒。配置了服务端 key（`CC_API_KEY` 环境变量或 config `apiKey`）时，无有效 per-request key 的请求回退到服务端 key —— 客户端可以完全不带 key（只给代理 URL 即可；能连上代理等价于持有该 key）|
 | **流式超时保护** | 流式 30s、非流式 90s → 429 + SDK 自动重试 |
 | **连续超时阈值** | 连续 3 次超时后才提示压缩上下文 |
 | **零输出防护** | outputTokens=0 且无任何 output item：非流式 → 429 `rate_limit_error`（SDK 自动重试，反异常计费）；流式因 `response.created` 已先行发出（#54），按 200 + `response.failed`（upstream_error）如实上报 —— 都不会把空响应包装成成功（[#56](https://github.com/MAXeaglet/commandcode-proxy/issues/56)） |

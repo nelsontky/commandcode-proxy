@@ -78,7 +78,7 @@ function loadConfig() {
 
 const CFG = loadConfig();
 
-// ── 设备指纹（形态与哈希逐字对齐官方 CLI；1.96.2 复核未变） ──
+// ── 设备指纹（形态与哈希逐字对齐官方 CLI；1.100.1 复核未变） ──
 // CPU 型号与核数对应表（仅 Windows x64）。
 // ⚠️ 上网的 components.cpuCount 必须是 **threads** 而不是 cores ——
 // CLI 的 gatherRawSignals 取的是 `os.cpus().length`，即**逻辑处理器数**。
@@ -225,9 +225,20 @@ function generateFingerprint(apiKey) {
 // x-command-code-version 与 lifecycle.cliVersion 跟随 npm 上 command-code 的最新版：
 // 启动立即拉一次，之后按 CC_VERSION_REFRESH_MS（默认 24h）刷新。拉取失败或返回
 // 非法版本时保留当前值，不阻塞启动与请求。CC_VERSION 可固定版本并关闭自动拉取。
-// 协议形状以本仓库已对齐的 command-code@1.96.2 为基线（1.95.0 起端点改用 /v1/ 前缀）；
+// 协议形状以本仓库已对齐的 command-code@1.100.1 为基线（1.95.0 起端点改用 /v1/ 前缀）；
 // 自动更新只改版本号，若新版本带来协议变化，需要按新包复核实现。
-const CC_FALLBACK_VERSION = '1.96.2';
+// 1.96.2 → 1.100.1 复核（2026-12-22，dist/cli.mjs 未混淆，函数名保留）：
+//   · 路由常量表、生成信封键序（config…mode, promptCache, subagent, params）、
+//     params 尾部（temperature/reasoning_effort 条件展开）、lifecycle
+//     cli_session_exists metadata 均未变；/provider/v1/models?view=client 同形。
+//   · 指纹（盐 command-code:device-fingerprint:v1 / hashSignal / thumbmark /
+//     collectorVersion: 1）、toWire* / toWireThreadId / toWirePermissionMode
+//     与核心鉴权头未变（差异仅为压缩后的变量改名）。
+//   · 新增条件头均不在代理路径发送：x-cli-surface-version 只在
+//     setCliSurface(surface, version) 带版本时发，终端 CLI 以
+//     setCliSurface("cli") 无版本调用，故只发 x-cli-surface: cli（本代理已发）；
+//     x-cmd-moat-credits 只在用户配置 moatCreditsFirst 开启时发，默认关。
+const CC_FALLBACK_VERSION = '1.100.1';
 const CC_VERSION_REFRESH_MS = (() => {
   const ms = Number.parseInt(process.env.CC_VERSION_REFRESH_MS ?? '', 10);
   return Number.isFinite(ms) && ms >= 0 ? ms : 24 * 60 * 60 * 1000; // 0 = 关闭启动拉取与定时刷新
@@ -3586,7 +3597,7 @@ function httpStatusError(what, response) {
 }
 
 async function fetchPlanId(apiKey) {
-  const subscription = await upstreamFetch(`${CFG.apiBase}/alpha/billing/subscriptions`, {
+  const subscription = await upstreamFetch(`${CFG.apiBase}/v1/billing/subscriptions`, {
     headers: { 'x-api-key': apiKey },
     signal: AbortSignal.timeout(10000),
   });

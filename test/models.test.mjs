@@ -24,7 +24,7 @@ async function startModelProxy({ pricingStatus = 200, pricingFailFirst = 0, refr
       if (req.url === '/provider/v1/models?view=client') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ catalogVersion: 'test-v1', data: MODELS }));
-      } else if (req.url === '/alpha/billing/subscriptions') {
+      } else if (req.url === '/v1/billing/subscriptions') {
         if (state.subscriptionStatus !== 200) {
           res.writeHead(state.subscriptionStatus, { 'Content-Type': 'application/json' });
           res.end('{"success":false}');
@@ -95,7 +95,7 @@ test('concurrent keys share one pricing refresh but fetch subscriptions separate
   const s = await startModelProxy();
   try {
     await Promise.all([modelIds(s.proxy, 'user_one'), modelIds(s.proxy, 'user_two')]);
-    assert.equal(s.calls.filter(url => url === '/alpha/billing/subscriptions').length, 2);
+    assert.equal(s.calls.filter(url => url === '/v1/billing/subscriptions').length, 2);
     assert.equal(s.pricingCalls(), 1);
   } finally { await s.close(); }
 });
@@ -104,7 +104,7 @@ test('concurrent requests for one key share the subscription refresh', async () 
   const s = await startModelProxy();
   try {
     await Promise.all([modelIds(s.proxy), modelIds(s.proxy)]);
-    assert.equal(s.calls.filter(url => url === '/alpha/billing/subscriptions').length, 1);
+    assert.equal(s.calls.filter(url => url === '/v1/billing/subscriptions').length, 1);
     assert.equal(s.pricingCalls(), 1);
   } finally { await s.close(); }
 });
@@ -116,12 +116,12 @@ test('same key reuses subscription and pricing data within the TTL', async () =>
     s.calls.length = 0;
     s.resetPricingCalls();
     await Promise.all([modelIds(s.proxy), modelIds(s.proxy)]);
-    assert.equal(s.calls.filter(url => url === '/alpha/billing/subscriptions').length, 0);
+    assert.equal(s.calls.filter(url => url === '/v1/billing/subscriptions').length, 0);
     assert.equal(s.pricingCalls(), 0);
   } finally { await s.close(); }
 });
 
-const subscriptionCalls = s => s.calls.filter(url => url === '/alpha/billing/subscriptions').length;
+const subscriptionCalls = s => s.calls.filter(url => url === '/v1/billing/subscriptions').length;
 
 test('pricing refresh retries transient failures before falling back', async () => {
   const s = await startModelProxy({ pricingFailFirst: 2 });

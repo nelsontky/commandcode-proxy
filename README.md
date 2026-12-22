@@ -530,21 +530,21 @@ The Anthropic SDK authenticates via the `x-api-key` header — supported by the 
 
 ## Anti-Detection
 
-Aligned line-by-line against the official npm package source (`command-code@1.96.2`; `dist/cli.mjs` is minified but **not obfuscated**). The CLI version is refreshed from the npm registry at startup and every 24 hours, so newer releases are picked up automatically (fallback `1.96.2`; pin with `CC_VERSION`, tune with `CC_VERSION_REFRESH_MS`, override the endpoint with `CC_VERSION_URL`):
+Aligned line-by-line against the official npm package source (`command-code@1.100.1`; `dist/cli.mjs` is minified but **not obfuscated**). The CLI version is refreshed from the npm registry at startup and every 24 hours, so newer releases are picked up automatically (fallback `1.100.1`; pin with `CC_VERSION`, tune with `CC_VERSION_REFRESH_MS`, override the endpoint with `CC_VERSION_URL`):
 
 | Mechanism | Implementation |
 |-----------|---------------|
 | **Device Fingerprint** | `POST /v1/fingerprint/record` before first request per key; signal values (Windows MachineGuid shape, real-shaped MACs, `DESKTOP-xxxxxx` hostname) are **derived deterministically from the API key** and hashed exactly like the CLI, so one key always reports the same device — across restarts, memory reclamation and multiple instances (bulk reset via `CC_FINGERPRINT_SALT`) |
 | **Lifecycle Events** | `POST /v1/lifecycle-events` (`cli_session_exists`, metadata `{sessionId, cliVersion, mode, os}`) sent in parallel with the fingerprint on key init, using the same `User-Agent: cli` as generate |
 | **Session ID** | Taken from the client header when present (`x-session-id` / `x-claude-code-session-id` / `session_id` / `prompt_cache_key`); otherwise **derived deterministically from the request** — `sha1(apiKey + model + system + user text up to the first non-user message)` formatted as a UUID. |
-| **Version** | `x-command-code-version` and lifecycle `cliVersion` follow the latest `command-code` version on npm: fetched at startup and refreshed every 24h; failed or invalid lookups keep the current value. Baseline fallback `1.96.2` |
+| **Version** | `x-command-code-version` and lifecycle `cliVersion` follow the latest `command-code` version on npm: fetched at startup and refreshed every 24h; failed or invalid lookups keep the current value. Baseline fallback `1.100.1` |
 | **CLI Envelope** | 9 keys: `config / memory / taste / skills / permissionMode / threadId / mode / promptCache / params` |
 | **OpenTelemetry** | `traceparent` (W3C Trace Context) |
 | **Environment** | `x-cli-environment: production`, `x-taste-learning: "false"`, `User-Agent: cli` |
 | **Project Slug** | `x-project-slug` = `slugify(DEVICE_PROFILE.projectDir)` — same source as `config.workingDir` (default `C:\Users\dev\projects\app`, override with `CC_DEVICE_PROJECT_DIR`) |
 | **Single Source of Device Truth** | Fingerprint / `config.environment` / `config.workingDir` / `x-project-slug` / lifecycle `os` all read one `DEVICE_PROFILE` (`win32` / `x64`) — so they cannot contradict each other ("fingerprint says win32, environment says linux"), and the host's real platform, Node version and cwd are never handed upstream |
 | **Reasoning Effort** | `reasoning_effort` pass-through (low/medium/high/max) |
-| **Key Validation** | Regex `user_[a-zA-Z0-9_-]+` on `Authorization: Bearer` or `x-api-key`, auto-cleans extra paths/prefixes, rejects `sk-xxx` format |
+| **Key Validation** | Regex `user_[a-zA-Z0-9_-]+` on `Authorization: Bearer` or `x-api-key`, auto-cleans extra paths/prefixes, rejects `sk-xxx` format. When a server key is configured (`CC_API_KEY` env or config `apiKey`), requests without a valid per-request key fall back to it — clients then need send no key at all (the proxy URL alone is sufficient; reaching the proxy is equivalent to holding the key) |
 | **Stream Timeout** | 30s streaming / 90s non-streaming → 429 with SDK auto-retry |
 | **Consecutive Timeout** | 3 consecutive timeouts before "reduce context" hint |
 | **Zero-Output Guard** | outputTokens=0 with no output item: non-streaming → 429 `rate_limit_error` (SDK auto-retry, anti false billing); streaming — where `response.created` is sent eagerly per #54 — → 200 + `response.failed` (upstream_error). Empty responses are never dressed up as success ([#56](https://github.com/MAXeaglet/commandcode-proxy/issues/56)) |

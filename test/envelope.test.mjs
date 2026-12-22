@@ -1,5 +1,5 @@
 // 信封与请求头契约：断言 /v1/generate 的**键序**与 header 集合。
-// 依据官方 CLI 源码（command-code@1.96.1 dist/cli.mjs，未混淆）：
+// 依据官方 CLI 源码（command-code@1.100.1 dist/cli.mjs，未混淆）：
 //   buildCommandAuthHeaders(e) → { 'Content-Type', 'User-Agent': "cli", [CLI_VERSION],
 //     [CLI_ENVIRONMENT], [PROJECT_SLUG], [TASTE_LEARNING], [SESSION_ID], Authorization, ... }
 //   常量表 Sy 共 10 项，**没有 x-co-flag**。
@@ -66,8 +66,17 @@ test('请求头集合与 CLI 的 buildCommandAuthHeaders 一致（无 x-co-flag�
     assert.equal(headers['x-taste-learning'], 'false', 'toString() 的字符串，不是布尔');
     assert.equal(headers['x-project-slug'], 'c-users-dev-projects-app',
       'x-project-slug = slugify(workingDir)，盘符保留（@sindresorhus/slugify 的结果）');
-    assert.equal(headers['x-command-code-version'], '1.96.1',
-      '版本号必须报实际实现的协议版本（与 CLI 1.96.1 的 getPackageJson(import.meta.url).version 同源）');
+    assert.equal(headers['x-command-code-version'], '1.100.1',
+      '版本号报兜底基线 1.100.1（tests 里 CC_VERSION_REFRESH_MS=0 关闭自动刷新，与已对齐的 CLI 发行版同源）');
+    // 1.100.1 起 cliSurfaceHeaders(e)：surface 有值时发 x-cli-surface；终端 CLI 以
+    // setCliSurface("cli") 无版本调用，故不发 x-cli-surface-version。x-cmd-moat-credits
+    // 只在用户开启 moatCreditsFirst 时发，代理路径恒不发（见 proxy.mjs 版本基线注释）。
+    assert.equal(headers['x-cli-surface'], 'cli',
+      '终端 CLI 的 surface 是 "cli"（setCliSurface("cli")），代理据此恒发 x-cli-surface: cli');
+    assert.ok(!('x-cli-surface-version' in headers),
+      'setCliSurface 未带版本时不发 x-cli-surface-version（1.100.1 cliSurfaceHeaders 的条件分支）');
+    assert.ok(!('x-cmd-moat-credits' in headers),
+      'moatCreditsFirst 默认关闭，不发 x-cmd-moat-credits');
     assert.ok(headers.traceparent);
   } finally { await s.close(); }
 });

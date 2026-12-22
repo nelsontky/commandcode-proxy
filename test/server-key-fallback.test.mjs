@@ -62,13 +62,21 @@ test('无 Authorization 时用服务端 key 调上游（responses）', async () 
   } finally { await s.close(); }
 });
 
-test('无 key 时 /v1/models 用服务端 key 拉 provider 模型列表', async () => {
+test('无 key 时 /v1/models 走匿名目录拉取（不依赖任何 key）', async () => {
+  // 同步上游后的模型目录拉取是匿名的（GET /provider/v1/models?view=client，不带
+  // Authorization），所以无 key 客户端拿模型列表天然可用，与服务端 key 无关；
+  // 服务端 key 只在 generate/web-search 类需要鉴权的上游请求里兜底注入。
   const s = await setup({
     env: { CC_API_KEY: SERVER_KEY, CC_USE_PROVIDER_MODELS: 'true' },
     onRequest: (req, res) => {
-      if (req.url === '/provider/v1/models') {
+      const u = new URL(req.url, 'http://mock');
+      if (u.pathname === '/provider/v1/models' && u.searchParams.get('view') === 'client') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ data: [{ id: 'test/model-1', object: 'model' }] }));
+        res.end(JSON.stringify({
+          schemaVersion: 1,
+          catalogVersion: 'catalog-test.1',
+          data: [{ id: 'test/model-1', name: 'Test Model One', object: 'model' }],
+        }));
         return true;
       }
       return false;
@@ -79,9 +87,9 @@ test('无 key 时 /v1/models 用服务端 key 拉 provider 模型列表', async 
     assert.equal(r.status, 200);
     const j = await r.json();
     assert.equal(j.data[0].id, 'test/model-1');
-    const modelsReq = s.mock.seen.find(x => x.url === '/provider/v1/models');
+    const modelsReq = s.mock.seen.find(x => x.url.startsWith('/provider/v1/models'));
     assert.ok(modelsReq, '应向上游拉取模型列表');
-    assert.equal(modelsReq.headers.authorization, 'Bearer ' + SERVER_KEY);
+    assert.equal(modelsReq.headers.authorization, undefined, '目录拉取匿名，不带 Authorization');
   } finally { await s.close(); }
 });
 
