@@ -19,6 +19,10 @@ function loadConfig() {
   const defaults = {
     port: 3000,
     host: '0.0.0.0',
+    apiKey: '', // Server-side fallback key (config.json "apiKey" or CC_API_KEY env).
+                // When set, clients need not send any key: the proxy injects this
+                // upstream. A valid per-request user_... key still takes precedence.
+                // Treat reaching this proxy as holding the key (see getApiKey).
     apiBase: 'https://api.commandcode.ai',
     projectSlug: 'cc-proxy',
     logFile: '',
@@ -58,6 +62,13 @@ function loadConfig() {
   if (process.env.CC_CLI_SESSION_MODE) defaults.cliSessionMode = process.env.CC_CLI_SESSION_MODE;
   if (process.env.CC_EMPTY_SYSTEM_PLACEHOLDER) defaults.emptySystemPlaceholder = process.env.CC_EMPTY_SYSTEM_PLACEHOLDER !== 'false';
   if (process.env.CC_UPSTREAM_PROXY) defaults.upstreamProxy = process.env.CC_UPSTREAM_PROXY;
+  // Server-side fallback key. Only a non-empty env value overrides config.json,
+  // so Compose's `${COMMANDCODE_PROXY_API_KEY:-}` (empty when unset) does not
+  // clobber a key set via config.json "apiKey". Aliases accept the names the
+  // surrounding deployment already uses (compose passes CC_API_KEY).
+  if (process.env.CC_API_KEY) defaults.apiKey = process.env.CC_API_KEY;
+  else if (process.env.COMMANDCODE_PROXY_API_KEY) defaults.apiKey = process.env.COMMANDCODE_PROXY_API_KEY;
+  else if (process.env.COMMANDCODE_API_KEY) defaults.apiKey = process.env.COMMANDCODE_API_KEY;
 
   return defaults;
 }
@@ -1347,7 +1358,17 @@ function getApiKey(headers) {
     const match = xKey.match(/user_[a-zA-Z0-9_-]+/);
     if (match) return match[0];
   }
-  return null;
+  // No (valid) per-request key: use the server-configured fallback key
+  // (config.json "apiKey" / CC_API_KEY), if any. This is what makes the
+  // deployment link sufficient on its own — clients elsewhere send no
+  // Authorization/x-api-key at all (or a dummy placeholder some SDKs force
+  // them to send), and the proxy injects its own key upstream. A valid
+  // per-request user_... key above still takes precedence, so existing
+  // local clients that send their own key keep working unchanged.
+  // SECURITY: with a fallback key configured, merely reaching this proxy
+  // is equivalent to holding the key — keep it behind NPM/tailnet only.
+  const fallback = String(CFG.apiKey || '').match(/user_[a-zA-Z0-9_-]+/);
+  return fallback ? fallback[0] : null;
 }
 
 // ── 上游 HTTP(S) 代理（issue #18）────────────────────
@@ -4045,6 +4066,7 @@ server.listen(CFG.port, CFG.host, () => {
       ? `${UPSTREAM_RETRY_MAX} retries, base ${UPSTREAM_RETRY_BASE_MS}ms (only before first byte)`
       : 'disabled (CC_UPSTREAM_RETRY_MAX=0)',
     fingerprint: `derived from API key (salt: ${CFG.fingerprintSalt ? 'set' : 'unset'})`,
+    serverApiKey: getApiKey({}) ? 'configured (clients may omit Authorization/x-api-key; valid per-request user_... key takes precedence)' : 'not configured (per-request user_... key required)',
   });
   if (CLIENT_DRAIN_TIMEOUT_MS > 0) {
     log('info', 'Client drain timeout enabled', { timeoutMs: CLIENT_DRAIN_TIMEOUT_MS });
@@ -4061,5 +4083,9 @@ server.listen(CFG.port, CFG.host, () => {
   }
   if (!CFG.apiKey) {
     log('info', 'No API key in config. API key must be sent in Authorization: Bearer <key> header per request.');
+  } else if (!getApiKey({})) {
+    // Configured but unusable (does not contain a user_... key): don't
+    // pretend keyless mode is on — every keyless request will still 401.
+    log('warn', 'Configured API key has no user_... key in it; ignoring it. Keyless clients will get 401 until CC_API_KEY/config apiKey is a valid user_... key.');
   }
 });
